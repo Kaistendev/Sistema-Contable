@@ -1,0 +1,11 @@
+[package]
+name = "accounting-application"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+accounting-domain = { path = "../domain" }
+thiserror.workspace = true
+uuid.workspace = true

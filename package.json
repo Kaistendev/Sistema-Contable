@@ -1,0 +1,9 @@
+{
+  "name": "sistema-contable-workspace",
+  "private": true,
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "build:desktop": "pnpm --dir apps/desktop build",
+    "dev:desktop": "pnpm --dir apps/desktop dev"
+  }
+}

@@ -1,0 +1,1504 @@
+openapi: 3.1.0
+info:
+  title: Sistema Contable API
+  version: 1.0.0
+  license:
+    name: Proprietary
+  description: >-
+    Contrato REST de la plataforma multiempresa, el motor contable y los módulos comerciales de fases 1 a 3. El servidor de producción
+    debe exponer TLS; las direcciones HTTP locales son solo para desarrollo.
+servers:
+  - url: http://127.0.0.1:8080
+    description: Desarrollo local
+security:
+  - bearerAuth: []
+tags:
+  - name: Autenticación
+    description: Inicio de sesión, sesiones locales y perfil actual.
+  - name: Organización
+    description: Usuarios internos, membresías y roles del despacho.
+  - name: Empresas
+    description: Empresas administradas y accesos limitados por empresa.
+  - name: Configuración
+    description: Monedas, ejercicios, períodos y perfiles por empresa.
+  - name: Contabilidad base
+    description: Plan de cuentas por empresa.
+  - name: Contabilidad
+    description: Asientos manuales, contabilización, reversos y libros básicos.
+  - name: Compras y ventas
+    description: Terceros, reglas tributarias aprobables, documentos comerciales y libros auxiliares.
+  - name: Auditoría
+    description: Consulta de eventos append-only autorizados.
+paths:
+  /api/v1/health/live:
+    get:
+      tags: [Organización]
+      summary: Comprobar que el servicio está activo
+      security: []
+      responses:
+        '200':
+          description: Servicio activo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, const: ok }
+  /api/v1/health/ready:
+    get:
+      tags: [Organización]
+      summary: Comprobar conexión con la base de datos
+      security: []
+      responses:
+        '200': { description: Servicio y base de datos disponibles }
+        '503': { description: Base de datos no disponible }
+  /api/v1/auth/sessions:
+    post:
+      tags: [Autenticación]
+      summary: Iniciar sesión local
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Sesión creada; el token se entrega una sola vez
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/v1/auth/sessions/current:
+    delete:
+      tags: [Autenticación]
+      summary: Revocar la sesión actual
+      responses:
+        '204': { description: Sesión revocada }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v1/users/me:
+    get:
+      tags: [Autenticación]
+      summary: Obtener el usuario autenticado
+      responses:
+        '200':
+          description: Perfil sin credenciales
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CurrentUser' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v1/users/me/password:
+    post:
+      tags: [Autenticación]
+      summary: Cambiar la contraseña de la sesión actual
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordChangeRequest' }
+      responses:
+        '204': { description: Contraseña cambiada; otras sesiones revocadas }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/users:
+    get:
+      tags: [Organización]
+      summary: Listar usuarios de la organización
+      responses:
+        '200':
+          description: Usuarios sin credenciales
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/User' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Organización]
+      summary: Crear una cuenta local con cambio inicial obligatorio
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UserCreateRequest' }
+      responses:
+        '201':
+          description: Usuario creado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/users/{user_id}:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    patch:
+      tags: [Organización]
+      summary: Actualizar el perfil o estado de un usuario
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UserPatchRequest' }
+      responses:
+        '200':
+          description: Usuario actualizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/organization/members/{user_id}/roles:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    put:
+      tags: [Organización]
+      summary: Reemplazar los roles organizacionales de un miembro
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoleAssignmentRequest' }
+      responses:
+        '204': { description: Asignaciones actualizadas y auditadas }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/roles:
+    get:
+      tags: [Organización]
+      summary: Listar roles y permisos
+      responses:
+        '200':
+          description: Roles disponibles en la organización
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Role' }
+    post:
+      tags: [Organización]
+      summary: Crear un rol personalizado
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoleCreateRequest' }
+      responses:
+        '201':
+          description: Rol creado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Role' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/roles/{role_id}/permissions:
+    parameters:
+      - name: role_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      tags: [Organización]
+      summary: Reemplazar permisos de un rol personalizado
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RolePermissionsRequest' }
+      responses:
+        '200':
+          description: Rol actualizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Role' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/companies:
+    get:
+      tags: [Empresas]
+      summary: Listar empresas visibles para el usuario
+      responses:
+        '200':
+          description: Empresas filtradas por permisos
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Company' }
+    post:
+      tags: [Empresas]
+      summary: Crear empresa
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompanyCreateRequest' }
+      responses:
+        '201':
+          description: Empresa creada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Company' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Empresas]
+      summary: Consultar una empresa autorizada
+      responses:
+        '200':
+          description: Empresa
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Company' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Empresas]
+      summary: Actualizar empresa y perfil de configuración
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompanyPatchRequest' }
+      responses:
+        '200':
+          description: Empresa actualizada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Company' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/companies/{company_id}/members:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Empresas]
+      summary: Listar miembros con acceso a la empresa
+      responses:
+        '200':
+          description: Miembros y roles vigentes
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CompanyMember' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Empresas]
+      summary: Conceder a un miembro acceso a la empresa
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompanyMemberCreateRequest' }
+      responses:
+        '201': { description: Acceso asignado y auditado }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/members/{user_id}/roles:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/UserId'
+    put:
+      tags: [Empresas]
+      summary: Reemplazar roles de un miembro en esta empresa
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoleAssignmentRequest' }
+      responses:
+        '204': { description: Roles reemplazados y auditados }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/companies/{company_id}/currencies:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Configuración]
+      summary: Listar monedas habilitadas y moneda funcional
+      responses:
+        '200':
+          description: Monedas configuradas por empresa
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Currency' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Configuración]
+      summary: Reemplazar monedas habilitadas
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CurrenciesRequest' }
+      responses:
+        '200':
+          description: Monedas guardadas
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Currency' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/fiscal-years:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Configuración]
+      summary: Listar ejercicios fiscales
+      responses:
+        '200':
+          description: Ejercicios ordenados por fecha
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/FiscalYear' }
+    post:
+      tags: [Configuración]
+      summary: Crear ejercicio fiscal sin solapamiento
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FiscalYearRequest' }
+      responses:
+        '201':
+          description: Ejercicio creado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FiscalYear' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/companies/{company_id}/fiscal-years/{year_id}/periods:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: year_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Configuración]
+      summary: Listar períodos del ejercicio
+      responses:
+        '200':
+          description: Períodos y estado de cierre
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Period' }
+    post:
+      tags: [Configuración]
+      summary: Crear período dentro del ejercicio sin solapamientos
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PeriodRequest' }
+      responses:
+        '201':
+          description: Período creado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Period' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/companies/{company_id}/periods/{period_id}/close:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/PeriodId'
+    post:
+      tags: [Configuración]
+      summary: Cerrar período con motivo y auditoría
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '200':
+          description: Período cerrado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Period' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/companies/{company_id}/periods/{period_id}/reopen:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/PeriodId'
+    post:
+      tags: [Configuración]
+      summary: Reabrir período con permiso y motivo
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '200':
+          description: Período reabierto
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Period' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/companies/{company_id}/accounts:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Contabilidad base]
+      summary: Listar cuentas de la empresa
+      responses:
+        '200':
+          description: Plan de cuentas jerárquico
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Account' }
+    post:
+      tags: [Contabilidad base]
+      summary: Crear cuenta en el plan de la empresa
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountCreateRequest' }
+      responses:
+        '201':
+          description: Cuenta creada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/accounts/{account_id}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: account_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Contabilidad base]
+      summary: Consultar cuenta de la empresa
+      responses:
+        '200':
+          description: Cuenta
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Contabilidad base]
+      summary: Actualizar cuenta y jerarquía
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountPatchRequest' }
+      responses:
+        '200':
+          description: Cuenta actualizada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/companies/{company_id}/journal-entries:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Contabilidad]
+      operationId: listJournalEntries
+      summary: Consultar Libro Diario por rango de fechas
+      parameters:
+        - $ref: '#/components/parameters/FromDate'
+        - $ref: '#/components/parameters/ToDate'
+      responses:
+        '200':
+          description: Asientos contabilizados y reversos del rango
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/JournalEntry' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+    post:
+      tags: [Contabilidad]
+      operationId: createJournalEntry
+      summary: Crear borrador de asiento manual
+      description: La clave idempotente repetida con el mismo contenido devuelve el asiento; reutilizarla con datos distintos devuelve conflicto.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/JournalEntryCreateRequest' }
+      responses:
+        '201':
+          description: Borrador creado con sus líneas de forma atómica
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JournalEntry' }
+        '200':
+          description: Reintento idempotente; se devuelve el asiento existente
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JournalEntry' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/journal-entries/{entry_id}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: entry_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Contabilidad]
+      operationId: getJournalEntry
+      summary: Consultar un asiento y su documento fuente
+      responses:
+        '200':
+          description: Asiento con sus líneas y referencia opcional al documento comercial origen
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JournalEntry' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/companies/{company_id}/journal-entries/{entry_id}/post:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: entry_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Contabilidad]
+      operationId: postJournalEntry
+      summary: Contabilizar un borrador de forma atómica
+      responses:
+        '200':
+          description: Asiento contabilizado; reintentar no duplica el efecto
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JournalEntry' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/journal-entries/{entry_id}/reverse:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: entry_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Contabilidad]
+      operationId: reverseJournalEntry
+      summary: Reversar un asiento contabilizado con motivo auditable
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/JournalEntryReverseRequest' }
+      responses:
+        '201':
+          description: Reverso creado y contabilizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JournalEntry' }
+        '200':
+          description: Reintento idempotente
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JournalEntry' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/accounts/{account_id}/ledger:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: account_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Contabilidad]
+      operationId: getAccountLedger
+      summary: Consultar Libro Mayor de una cuenta
+      parameters:
+        - $ref: '#/components/parameters/FromDate'
+        - $ref: '#/components/parameters/ToDate'
+      responses:
+        '200':
+          description: Movimientos contabilizados con saldo acumulado
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/LedgerLine' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/trial-balance:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Contabilidad]
+      operationId: getTrialBalance
+      summary: Generar balance de comprobación
+      parameters:
+        - $ref: '#/components/parameters/FromDate'
+        - $ref: '#/components/parameters/ToDate'
+      responses:
+        '200':
+          description: Totales Debe/Haber y saldos por cuenta
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/TrialBalanceRow' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/audit-events:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: limit
+        in: query
+        schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      - name: offset
+        in: query
+        schema: { type: integer, minimum: 0, default: 0 }
+      - name: actor_user_id
+        in: query
+        schema: { type: string, format: uuid }
+      - name: action
+        in: query
+        schema: { type: string }
+      - name: entity_type
+        in: query
+        schema: { type: string }
+    get:
+      tags: [Auditoría]
+      summary: Consultar eventos auditables de la empresa
+      responses:
+        '200':
+          description: Eventos paginados
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AuditEvent' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/organization/audit-events:
+    get:
+      tags: [Auditoría]
+      summary: Consultar bitácora organizacional
+      responses:
+        '200':
+          description: Eventos organizacionales paginados
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AuditEvent' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/companies/{company_id}/third-parties:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Compras y ventas]
+      operationId: listThirdParties
+      summary: Listar clientes y proveedores de la empresa
+      responses:
+        '200':
+          description: Terceros separados por empresa y con sus roles
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ThirdParty' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Compras y ventas]
+      operationId: createThirdParty
+      summary: Crear un cliente, proveedor o tercero con ambos roles
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ThirdPartyCreateRequest' }
+      responses:
+        '201':
+          description: Tercero creado dentro de la empresa activa
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThirdParty' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/tax-rules:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Compras y ventas]
+      operationId: listTaxRules
+      summary: Listar versiones de reglas tributarias de una empresa
+      responses:
+        '200':
+          description: Las reglas incluyen fuente, vigencia, cuentas y estado de aprobación
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/TaxRule' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Compras y ventas]
+      operationId: createTaxRule
+      summary: Crear una nueva versión de regla en espera de aprobación
+      description: No se aplican reglas pendientes; cada versión conserva su fuente y vigencia.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaxRuleCreateRequest' }
+      responses:
+        '201':
+          description: Versión creada en estado pending_approval
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaxRule' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/tax-rules/{rule_id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: rule_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Compras y ventas]
+      operationId: approveTaxRule
+      summary: Aprobar una versión de regla tributaria con motivo
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaxRuleApprovalRequest' }
+      responses:
+        '200':
+          description: Regla aprobada y disponible dentro de su vigencia
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaxRule' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/commercial-documents:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Compras y ventas]
+      operationId: listCommercialDocuments
+      summary: Listar documentos comerciales de la empresa
+      responses:
+        '200':
+          description: Documentos y estado del flujo de aprobación/contabilización
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CommercialDocument' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Compras y ventas]
+      operationId: createCommercialDocument
+      summary: Crear factura o nota vinculada como borrador
+      description: Importes exactos; las reglas deben estar aprobadas y vigentes. La misma clave idempotente y contenido devuelve el documento existente.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CommercialDocumentCreateRequest' }
+      responses:
+        '201':
+          description: Borrador y líneas creados de forma atómica
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommercialDocument' }
+        '200':
+          description: Reintento idempotente; se devuelve el documento existente
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommercialDocument' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/commercial-documents/{document_id}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: document_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Compras y ventas]
+      operationId: getCommercialDocument
+      summary: Consultar documento y captura histórica de reglas
+      responses:
+        '200':
+          description: Totales y tasas/fuentes usados al registrar el documento
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommercialDocument' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/companies/{company_id}/commercial-documents/{document_id}/submit:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: document_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Compras y ventas]
+      operationId: submitCommercialDocument
+      summary: Enviar borrador a revisión
+      responses:
+        '200':
+          description: Documento en espera de aprobación
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommercialDocument' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/companies/{company_id}/commercial-documents/{document_id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: document_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Compras y ventas]
+      operationId: approveCommercialDocument
+      summary: Aprobar un documento enviado a revisión
+      responses:
+        '200':
+          description: Documento aprobado para contabilización
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommercialDocument' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/companies/{company_id}/commercial-documents/{document_id}/post:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: document_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Compras y ventas]
+      operationId: postCommercialDocument
+      summary: Contabilizar documento y actualizar auxiliar en una transacción
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CommercialDocumentPostRequest' }
+      responses:
+        '200':
+          description: Documento contabilizado con vínculo al asiento
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommercialDocument' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/purchase-book:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Compras y ventas]
+      operationId: getPurchaseBook
+      summary: Generar libro de compras para un rango de fechas
+      parameters:
+        - $ref: '#/components/parameters/FromDate'
+        - $ref: '#/components/parameters/ToDate'
+      responses:
+        '200':
+          description: Documentos contabilizados y trazables al asiento
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CommercialBookRow' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/sales-book:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Compras y ventas]
+      operationId: getSalesBook
+      summary: Generar libro de ventas para un rango de fechas
+      parameters:
+        - $ref: '#/components/parameters/FromDate'
+        - $ref: '#/components/parameters/ToDate'
+      responses:
+        '200':
+          description: Documentos contabilizados y trazables al asiento
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CommercialBookRow' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+  parameters:
+    CompanyId:
+      name: company_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    UserId:
+      name: user_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    PeriodId:
+      name: period_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    FromDate:
+      name: from
+      in: query
+      required: true
+      schema: { type: string, format: date }
+    ToDate:
+      name: to
+      in: query
+      required: true
+      schema: { type: string, format: date }
+  responses:
+    Unauthorized:
+      description: Sesión ausente, inválida o vencida
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Permiso insuficiente
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Recurso no encontrado o no visible
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: Conflicto de unicidad o transición de estado
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ValidationError:
+      description: Datos inválidos
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    RateLimited:
+      description: Demasiados intentos de autenticación
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [code, message, correlation_id]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        correlation_id: { type: string, format: uuid }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, format: password, minLength: 1, maxLength: 1024 }
+    Session:
+      type: object
+      required: [access_token, token_type, expires_at, user_id, display_name, must_change_password]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, const: Bearer }
+        expires_at: { type: string, format: date-time }
+        user_id: { type: string, format: uuid }
+        display_name: { type: string }
+        must_change_password: { type: boolean }
+    PasswordChangeRequest:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password: { type: string, format: password }
+        new_password: { type: string, format: password, minLength: 12, maxLength: 1024 }
+    User:
+      type: object
+      required: [id, email, display_name, status, must_change_password]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        display_name: { type: string }
+        status: { type: string, enum: [active, suspended, inactive] }
+        must_change_password: { type: boolean }
+    CurrentUser:
+      type: object
+      required: [id, email, display_name, must_change_password]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        display_name: { type: string }
+        must_change_password: { type: boolean }
+    UserCreateRequest:
+      type: object
+      required: [email, display_name, initial_password]
+      properties:
+        email: { type: string, format: email }
+        display_name: { type: string, maxLength: 200 }
+        initial_password: { type: string, format: password, minLength: 12, maxLength: 1024 }
+    UserPatchRequest:
+      type: object
+      properties:
+        display_name: { type: string, maxLength: 200 }
+        status: { type: string, enum: [active, suspended, inactive] }
+    Role:
+      type: object
+      required: [id, code, name, is_system, permissions]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        is_system: { type: boolean }
+        permissions: { type: array, items: { type: string } }
+    RoleCreateRequest:
+      type: object
+      required: [code, name, permissions]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        permissions: { type: array, items: { type: string } }
+    RolePermissionsRequest:
+      type: object
+      required: [permissions]
+      properties:
+        permissions: { type: array, items: { type: string } }
+    RoleAssignmentRequest:
+      type: object
+      required: [role_ids]
+      properties:
+        role_ids: { type: array, uniqueItems: true, items: { type: string, format: uuid } }
+    CompanyMemberCreateRequest:
+      type: object
+      required: [user_id, role_ids]
+      properties:
+        user_id: { type: string, format: uuid }
+        role_ids: { type: array, items: { type: string, format: uuid } }
+    CompanyMember:
+      type: object
+      required: [user_id, email, display_name, role_ids]
+      properties:
+        user_id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        display_name: { type: string }
+        role_ids: { type: array, items: { type: string, format: uuid } }
+    CompanyCreateRequest:
+      type: object
+      required: [legal_name]
+      properties:
+        legal_name: { type: string, maxLength: 300 }
+        trade_name: { type: [string, 'null'] }
+        tax_identifier: { type: [string, 'null'] }
+        accounting_framework: { type: [string, 'null'] }
+        entity_classification: { type: [string, 'null'] }
+        tax_profile: { type: [string, 'null'] }
+    CompanyPatchRequest:
+      type: object
+      properties:
+        legal_name: { type: string }
+        trade_name: { type: string }
+        tax_identifier: { type: string }
+        accounting_framework: { type: string }
+        entity_classification: { type: string }
+        tax_profile: { type: string }
+        status: { type: string, enum: [active, suspended, inactive] }
+    Company:
+      type: object
+      required: [id, legal_name, country_code, status]
+      properties:
+        id: { type: string, format: uuid }
+        legal_name: { type: string }
+        trade_name: { type: [string, 'null'] }
+        tax_identifier: { type: [string, 'null'] }
+        country_code: { type: string }
+        functional_currency_code: { type: [string, 'null'] }
+        accounting_framework: { type: [string, 'null'] }
+        entity_classification: { type: [string, 'null'] }
+        tax_profile: { type: [string, 'null'] }
+        status: { type: string }
+    Currency:
+      type: object
+      required: [currency_code, name, enabled, is_functional]
+      properties:
+        currency_code: { type: string, pattern: '^[A-Z]{3}$' }
+        name: { type: string }
+        enabled: { type: boolean }
+        is_functional: { type: boolean }
+    CurrenciesRequest:
+      type: object
+      required: [functional_currency_code, currencies]
+      properties:
+        functional_currency_code: { type: string, pattern: '^[A-Z]{3}$' }
+        currencies:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [currency_code, name, enabled]
+            properties:
+              currency_code: { type: string, pattern: '^[A-Z]{3}$' }
+              name: { type: string }
+              enabled: { type: boolean }
+    FiscalYearRequest:
+      type: object
+      required: [name, start_date, end_date]
+      properties:
+        name: { type: string }
+        start_date: { type: string, format: date }
+        end_date: { type: string, format: date }
+    FiscalYear:
+      allOf:
+        - $ref: '#/components/schemas/FiscalYearRequest'
+        - type: object
+          required: [id, status]
+          properties:
+            id: { type: string, format: uuid }
+            status: { type: string, enum: [open, closed] }
+    PeriodRequest:
+      type: object
+      required: [name, start_date, end_date]
+      properties:
+        name: { type: string }
+        start_date: { type: string, format: date }
+        end_date: { type: string, format: date }
+    Period:
+      allOf:
+        - $ref: '#/components/schemas/PeriodRequest'
+        - type: object
+          required: [id, fiscal_year_id, status]
+          properties:
+            id: { type: string, format: uuid }
+            fiscal_year_id: { type: string, format: uuid }
+            status: { type: string, enum: [open, closed] }
+            closed_by: { type: [string, 'null'], format: uuid }
+            closed_at: { type: [string, 'null'], format: date-time }
+            close_reason: { type: [string, 'null'] }
+    ReasonRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 3, maxLength: 500 }
+    AccountCreateRequest:
+      type: object
+      required: [code, name, account_class, normal_balance, allows_posting]
+      properties:
+        parent_account_id: { type: [string, 'null'], format: uuid }
+        code: { type: string, maxLength: 50 }
+        name: { type: string }
+        account_class: { type: string }
+        normal_balance: { type: string, enum: [debit, credit] }
+        allows_posting: { type: boolean }
+    AccountPatchRequest:
+      type: object
+      properties:
+        parent_account_id: { type: [string, 'null'], format: uuid }
+        code: { type: string }
+        name: { type: string }
+        account_class: { type: string }
+        normal_balance: { type: string, enum: [debit, credit] }
+        allows_posting: { type: boolean }
+        status: { type: string, enum: [active, inactive] }
+    Account:
+      allOf:
+        - $ref: '#/components/schemas/AccountCreateRequest'
+        - type: object
+          required: [id, status]
+          properties:
+            id: { type: string, format: uuid }
+            status: { type: string, enum: [active, inactive] }
+    JournalEntryLineCreateRequest:
+      type: object
+      required: [account_id, debit, credit]
+      properties:
+        account_id: { type: string, format: uuid }
+        description: { type: [string, 'null'], maxLength: 500 }
+        debit: { type: string, pattern: '^(0|[1-9][0-9]*)(\.[0-9]{1,8})?$', maxLength: 32 }
+        credit: { type: string, pattern: '^(0|[1-9][0-9]*)(\.[0-9]{1,8})?$', maxLength: 32 }
+    JournalEntryCreateRequest:
+      type: object
+      required: [idempotency_key, period_id, entry_date, description, lines]
+      properties:
+        idempotency_key: { type: string, minLength: 1, maxLength: 100 }
+        period_id: { type: string, format: uuid }
+        entry_date: { type: string, format: date }
+        reference: { type: [string, 'null'], maxLength: 100 }
+        description: { type: string, minLength: 1, maxLength: 500 }
+        lines:
+          type: array
+          minItems: 2
+          maxItems: 200
+          items: { $ref: '#/components/schemas/JournalEntryLineCreateRequest' }
+    JournalEntryReverseRequest:
+      type: object
+      required: [idempotency_key, reversal_date, reason]
+      properties:
+        idempotency_key: { type: string, minLength: 1, maxLength: 100 }
+        reversal_date: { type: string, format: date }
+        reason: { type: string, minLength: 3, maxLength: 500 }
+    JournalEntry:
+      type: object
+      required: [id, period_id, entry_date, description, status, created_at, total_debit, total_credit, lines]
+      properties:
+        id: { type: string, format: uuid }
+        period_id: { type: string, format: uuid }
+        entry_date: { type: string, format: date }
+        reference: { type: [string, 'null'] }
+        description: { type: string }
+        status: { type: string, enum: [draft, posted, reversed] }
+        reversal_of: { type: [string, 'null'], format: uuid }
+        created_at: { type: string, format: date-time }
+        posted_at: { type: [string, 'null'], format: date-time }
+        total_debit: { type: string }
+        total_credit: { type: string }
+        source_document_id: { type: [string, 'null'], format: uuid }
+        lines:
+          type: array
+          items: { $ref: '#/components/schemas/JournalEntryLine' }
+    JournalEntryLine:
+      type: object
+      required: [line_number, account_id, account_code, account_name, debit, credit]
+      properties:
+        line_number: { type: integer, minimum: 1, maximum: 200 }
+        account_id: { type: string, format: uuid }
+        account_code: { type: string }
+        account_name: { type: string }
+        description: { type: [string, 'null'] }
+        debit: { type: string }
+        credit: { type: string }
+    LedgerLine:
+      type: object
+      required: [journal_entry_id, entry_date, description, debit, credit, running_balance]
+      properties:
+        journal_entry_id: { type: string, format: uuid }
+        entry_date: { type: string, format: date }
+        reference: { type: [string, 'null'] }
+        description: { type: string }
+        line_description: { type: [string, 'null'] }
+        debit: { type: string }
+        credit: { type: string }
+        running_balance: { type: string }
+    TrialBalanceRow:
+      type: object
+      required: [account_id, code, name, debit_total, credit_total, balance_debit, balance_credit]
+      properties:
+        account_id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        debit_total: { type: string }
+        credit_total: { type: string }
+        balance_debit: { type: string }
+        balance_credit: { type: string }
+    AuditEvent:
+      type: object
+      required: [id, action, entity_type, occurred_at, details]
+      properties:
+        id: { type: string, format: uuid }
+        company_id: { type: [string, 'null'], format: uuid }
+        actor_user_id: { type: [string, 'null'], format: uuid }
+        action: { type: string }
+        entity_type: { type: string }
+        entity_id: { type: [string, 'null'] }
+        reason: { type: [string, 'null'] }
+        occurred_at: { type: string, format: date-time }
+        details: { type: object }
+    ThirdPartyCreateRequest:
+      type: object
+      required: [identification_type, identification_number, display_name, payment_terms_days, roles]
+      properties:
+        identification_type: { type: string, minLength: 1, maxLength: 30 }
+        identification_number: { type: string, minLength: 1, maxLength: 50 }
+        display_name: { type: string, minLength: 1, maxLength: 200 }
+        email: { type: [string, 'null'], format: email, maxLength: 254 }
+        phone: { type: [string, 'null'], maxLength: 50 }
+        address: { type: [string, 'null'], maxLength: 1000 }
+        payment_terms_days: { type: integer, minimum: 0, maximum: 3650 }
+        roles:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { type: string, enum: [customer, supplier] }
+    ThirdParty:
+      type: object
+      required: [id, identification_type, identification_number, display_name, payment_terms_days, status, roles]
+      properties:
+        id: { type: string, format: uuid }
+        identification_type: { type: string }
+        identification_number: { type: string }
+        display_name: { type: string }
+        email: { type: [string, 'null'], format: email }
+        phone: { type: [string, 'null'] }
+        address: { type: [string, 'null'] }
+        payment_terms_days: { type: integer }
+        status: { type: string, enum: [active, inactive] }
+        roles: { type: array, items: { type: string, enum: [customer, supplier] } }
+    TaxRuleCreateRequest:
+      type: object
+      required: [code, name, rule_type, operation_type, rate, effective_from, source_reference, source_version]
+      properties:
+        code: { type: string, minLength: 1, maxLength: 50 }
+        name: { type: string, minLength: 1, maxLength: 200 }
+        rule_type: { type: string, enum: [tax, retention] }
+        operation_type: { type: string, enum: [purchase, sale, both] }
+        rate: { type: string, pattern: '^(0|0?\.[0-9]{1,8}|1(\.0{1,8})?)$', maxLength: 32, description: Fracción decimal entre 0 y 1; debe validarse con la fuente profesional correspondiente. }
+        effective_from: { type: string, format: date }
+        effective_to: { type: [string, 'null'], format: date }
+        source_reference: { type: string, minLength: 1, maxLength: 1000 }
+        source_version: { type: string, minLength: 1, maxLength: 100 }
+        published_on: { type: [string, 'null'], format: date }
+        liability_account_id: { type: [string, 'null'], format: uuid }
+        recoverable_account_id: { type: [string, 'null'], format: uuid }
+    TaxRuleApprovalRequest:
+      type: object
+      required: [approval_note]
+      properties:
+        approval_note: { type: string, minLength: 1, maxLength: 1000 }
+    TaxRule:
+      type: object
+      required: [id, code, version, name, rule_type, operation_type, rate, effective_from, source_reference, source_version, status]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        version: { type: integer, minimum: 1 }
+        name: { type: string }
+        rule_type: { type: string, enum: [tax, retention] }
+        operation_type: { type: string, enum: [purchase, sale, both] }
+        rate: { type: string }
+        effective_from: { type: string, format: date }
+        effective_to: { type: [string, 'null'], format: date }
+        source_reference: { type: string }
+        source_version: { type: string }
+        published_on: { type: [string, 'null'], format: date }
+        liability_account_id: { type: [string, 'null'], format: uuid }
+        recoverable_account_id: { type: [string, 'null'], format: uuid }
+        status: { type: string, enum: [pending_approval, approved, rejected] }
+        approval_note: { type: [string, 'null'] }
+        approved_by: { type: [string, 'null'], format: uuid }
+        approved_at: { type: [string, 'null'], format: date-time }
+    CommercialDocumentLineCreateRequest:
+      type: object
+      required: [description, quantity, unit_price, discount, account_id]
+      properties:
+        description: { type: string, minLength: 1, maxLength: 500 }
+        quantity: { type: string, pattern: '^(0|[1-9][0-9]*)(\.[0-9]{1,8})?$', maxLength: 40 }
+        unit_price: { type: string, pattern: '^(0|[1-9][0-9]*)(\.[0-9]{1,8})?$', maxLength: 40 }
+        discount: { type: string, pattern: '^(0|[1-9][0-9]*)(\.[0-9]{1,8})?$', maxLength: 40 }
+        account_id: { type: string, format: uuid }
+        tax_rule_id: { type: [string, 'null'], format: uuid }
+    CommercialDocumentCreateRequest:
+      type: object
+      required: [idempotency_key, document_type, document_number, third_party_id, control_account_id, period_id, issued_on, accounting_date, currency_code, exchange_rate, description, lines]
+      properties:
+        idempotency_key: { type: string, minLength: 1, maxLength: 100 }
+        document_type: { type: string, enum: [purchase_invoice, sales_invoice, purchase_credit_note, sales_credit_note, purchase_debit_note, sales_debit_note] }
+        document_number: { type: string, minLength: 1, maxLength: 100 }
+        third_party_id: { type: string, format: uuid }
+        control_account_id: { type: string, format: uuid, description: Cuenta por cobrar o pagar configurada para la empresa. }
+        related_document_id: { type: [string, 'null'], format: uuid, description: Obligatorio para notas de crédito y débito. }
+        period_id: { type: string, format: uuid }
+        issued_on: { type: string, format: date }
+        received_on: { type: [string, 'null'], format: date }
+        due_on: { type: [string, 'null'], format: date }
+        accounting_date: { type: string, format: date }
+        currency_code: { type: string, pattern: '^[A-Z]{3}$' }
+        exchange_rate: { type: string, pattern: '^(0|[1-9][0-9]*)(\.[0-9]{1,8})?$', description: Conversión exacta a moneda funcional; documentos en moneda funcional usan 1. }
+        description: { type: string, minLength: 1, maxLength: 500 }
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items: { $ref: '#/components/schemas/CommercialDocumentLineCreateRequest' }
+    CommercialDocumentPostRequest:
+      type: object
+      required: [idempotency_key]
+      properties:
+        idempotency_key: { type: string, minLength: 1, maxLength: 100 }
+    CommercialDocument:
+      type: object
+      required: [id, document_type, sequence_number, document_number, third_party_id, control_account_id, period_id, issued_on, accounting_date, currency_code, exchange_rate, description, subtotal, tax_total, withholding_total, total, tax_details, status, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        document_type: { type: string, enum: [purchase_invoice, sales_invoice, purchase_credit_note, sales_credit_note, purchase_debit_note, sales_debit_note] }
+        sequence_number: { type: integer, minimum: 1 }
+        document_number: { type: string }
+        third_party_id: { type: string, format: uuid }
+        control_account_id: { type: string, format: uuid }
+        related_document_id: { type: [string, 'null'], format: uuid }
+        period_id: { type: string, format: uuid }
+        issued_on: { type: string, format: date }
+        received_on: { type: [string, 'null'], format: date }
+        due_on: { type: [string, 'null'], format: date }
+        accounting_date: { type: string, format: date }
+        currency_code: { type: string }
+        exchange_rate: { type: string }
+        description: { type: string }
+        subtotal: { type: string }
+        tax_total: { type: string }
+        withholding_total: { type: string }
+        total: { type: string }
+        tax_details: { type: array, items: { type: object, additionalProperties: true } }
+        status: { type: string, enum: [draft, pending_approval, approved, posted, void, reversed] }
+        journal_entry_id: { type: [string, 'null'], format: uuid }
+        created_at: { type: string, format: date-time }
+    CommercialBookRow:
+      type: object
+      required: [document_id, sequence_number, document_number, document_type, third_party_id, issued_on, accounting_date, currency_code, subtotal, tax_total, withholding_total, total, tax_details]
+      properties:
+        document_id: { type: string, format: uuid }
+        sequence_number: { type: integer }
+        document_number: { type: string }
+        document_type: { type: string }
+        third_party_id: { type: string, format: uuid }
+        issued_on: { type: string, format: date }
+        accounting_date: { type: string, format: date }
+        currency_code: { type: string }
+        subtotal: { type: string }
+        tax_total: { type: string }
+        withholding_total: { type: string }
+        total: { type: string }
+        tax_details: { type: array, items: { type: object, additionalProperties: true } }
+        journal_entry_id: { type: [string, 'null'], format: uuid }

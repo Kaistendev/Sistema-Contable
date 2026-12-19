@@ -1,0 +1,7 @@
+/target/
+/node_modules/
+/apps/desktop/ui/node_modules/
+/apps/desktop/ui/dist/
+/.env
+**/.env
+*.log
