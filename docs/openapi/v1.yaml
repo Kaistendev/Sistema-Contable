@@ -5,7 +5,7 @@ info:
   license:
     name: Proprietary
   description: >-
-    Contrato REST de la plataforma multiempresa, el motor contable y los módulos comerciales de fases 1 a 3. El servidor de producción
+    Contrato REST de la plataforma multiempresa, el motor contable, los módulos comerciales, tesorería, reportes, activos y ajustes de fases 1 a 7. El servidor de producción
     debe exponer TLS; las direcciones HTTP locales son solo para desarrollo.
 servers:
   - url: http://127.0.0.1:8080
@@ -27,8 +27,14 @@ tags:
     description: Asientos manuales, contabilización, reversos y libros básicos.
   - name: Compras y ventas
     description: Terceros, reglas tributarias aprobables, documentos comerciales y libros auxiliares.
+  - name: Tesorería
+    description: Cuentas de banco/caja, saldos abiertos, cobros, pagos y transferencias contabilizados.
+  - name: Reportes
+    description: Estados financieros versionados, exportación y consulta de instantáneas trazables.
   - name: Auditoría
     description: Consulta de eventos append-only autorizados.
+  - name: Ajustes y reexpresión
+    description: Corridas fiscales y financieras separadas del mayor, metodologías versionadas e índices con fuentes aprobadas.
 paths:
   /api/v1/health/live:
     get:
@@ -445,6 +451,84 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Period' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/companies/{company_id}/financial-statements:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Reportes]
+      operationId: generateFinancialStatement
+      summary: Generar un estado financiero versionado y trazable
+      parameters:
+        - name: statement
+          in: query
+          required: true
+          schema: { type: string, enum: [income_statement, balance_sheet] }
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Snapshot de reporte con metadatos, totales y fuentes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FinancialReport' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/financial-statements/export.csv:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Reportes]
+      operationId: exportFinancialStatementCsv
+      summary: Generar y exportar un estado financiero como CSV
+      parameters:
+        - name: statement
+          in: query
+          required: true
+          schema: { type: string, enum: [income_statement, balance_sheet] }
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: CSV con metadatos, importes y referencias a fuentes
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+          content:
+            text/csv:
+              schema: { type: string }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/financial-reports/{report_id}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: report_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Reportes]
+      operationId: getFinancialReport
+      summary: Recuperar una instantánea inmutable de reporte
+      responses:
+        '200':
+          description: Reporte generado previamente
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FinancialReport' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/v1/companies/{company_id}/accounts:
     parameters:
       - $ref: '#/components/parameters/CompanyId'
@@ -965,6 +1049,767 @@ paths:
                 items: { $ref: '#/components/schemas/CommercialBookRow' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/treasury-accounts:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Tesorería]
+      operationId: listTreasuryAccounts
+      summary: Listar cuentas de banco y caja con sus saldos
+      responses:
+        '200':
+          description: Saldo de movimientos en moneda de cuenta y saldo contable en moneda funcional
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/TreasuryAccount' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Tesorería]
+      operationId: createTreasuryAccount
+      summary: Registrar una cuenta de banco o caja enlazada a una cuenta contable de activo
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TreasuryAccountCreateRequest' }
+      responses:
+        '201':
+          description: Cuenta de tesorería creada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TreasuryAccount' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/treasury-balances:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Tesorería]
+      operationId: listOpenTreasuryBalances
+      summary: Consultar saldos abiertos por cobrar o pagar
+      parameters:
+        - name: direction
+          in: query
+          required: true
+          schema: { type: string, enum: [receivable, payable] }
+      responses:
+        '200':
+          description: Documentos contabilizados con saldo pendiente y tercero asociado
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/OpenTreasuryBalance' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/treasury-transactions:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Tesorería]
+      operationId: listTreasuryTransactions
+      summary: Listar movimientos de tesorería y asientos asociados
+      parameters:
+        - name: from
+          in: query
+          required: false
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: false
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Movimientos contabilizados, sus aplicaciones y el vínculo al asiento
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/TreasuryTransaction' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+    post:
+      tags: [Tesorería]
+      operationId: postTreasuryTransaction
+      summary: Contabilizar un cobro, pago o transferencia de forma atómica
+      description: Los cobros/pagos deben aplicarse por completo a documentos del mismo tercero, moneda y tasa. Se rechazan diferencias cambiarias no configuradas. Reintentar la misma clave y contenido devuelve el movimiento existente.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TreasuryTransactionCreateRequest' }
+      responses:
+        '201':
+          description: Movimiento, aplicaciones, saldos, asiento y auditoría creados en una transacción
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TreasuryTransaction' }
+        '200':
+          description: Reintento idempotente; se devuelve el movimiento existente
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TreasuryTransaction' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/business-methodologies:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Activos, laboral y costos]
+      operationId: listBusinessMethodologies
+      summary: Listar metodologías de un módulo
+      parameters:
+        - name: module
+          in: query
+          required: true
+          schema: { type: string, enum: [assets, labor, costing] }
+      responses:
+        '200':
+          description: Versiones con fuente, vigencia y estado de aprobación
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: object, additionalProperties: true }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Activos, laboral y costos]
+      operationId: createBusinessMethodology
+      summary: Crear una metodología en borrador
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [module, code, version, method, source, effective_from, parameters]
+              properties:
+                module: { type: string, enum: [assets, labor, costing] }
+                code: { type: string, maxLength: 80 }
+                version: { type: string, maxLength: 50 }
+                method: { type: string }
+                source: { type: string, maxLength: 500 }
+                effective_from: { type: string, format: date }
+                effective_to: { type: [string, 'null'], format: date }
+                parameters: { type: object, additionalProperties: true }
+      responses:
+        '201': { description: Metodología versionada creada en estado draft }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/business-methodologies/{methodology_id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: methodology_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Activos, laboral y costos]
+      operationId: approveBusinessMethodology
+      summary: Aprobar una metodología con referencia de revisión
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [module, review_reference]
+              properties:
+                module: { type: string, enum: [assets, labor, costing] }
+                review_reference: { type: string, maxLength: 200 }
+      responses:
+        '200': { description: Metodología aprobada e inmutable }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/assets:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Activos, laboral y costos]
+      operationId: listFixedAssets
+      summary: Listar activos fijos
+      responses:
+        '200':
+          description: Activos de la empresa
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: object, additionalProperties: true }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Activos, laboral y costos]
+      operationId: createFixedAsset
+      summary: Registrar un activo con metodología versionada
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name, acquisition_date, available_for_use_date, cost, residual_value, useful_life_months, currency_code, methodology_id]
+              properties:
+                code: { type: string }
+                name: { type: string }
+                acquisition_date: { type: string, format: date }
+                available_for_use_date: { type: string, format: date }
+                cost: { type: string, pattern: '^\d+(\.\d{1,8})?$' }
+                residual_value: { type: string, pattern: '^\d+(\.\d{1,8})?$' }
+                useful_life_months: { type: integer, minimum: 1, maximum: 1200 }
+                currency_code: { type: string, minLength: 3, maxLength: 3 }
+                methodology_id: { type: string, format: uuid }
+      responses:
+        '201': { description: Activo fijo creado }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/assets/{asset_id}/movements:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: asset_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Activos, laboral y costos]
+      operationId: listAssetMovements
+      summary: Consultar movimientos inmutables del activo
+      responses:
+        '200': { description: Movimientos registrados como mejoras }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Activos, laboral y costos]
+      operationId: createAssetImprovement
+      summary: Registrar una mejora con metodología aprobada
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [movement_type, effective_date, amount, source_reference, description]
+              properties:
+                movement_type: { type: string, enum: [improvement] }
+                effective_date: { type: string, format: date }
+                amount: { type: string, pattern: '^\d+(\.\d{1,8})?$' }
+                source_reference: { type: string }
+                description: { type: string }
+      responses:
+        '201': { description: Movimiento guardado y auditado }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/assets/{asset_id}/depreciation-schedule:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: asset_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Activos, laboral y costos]
+      operationId: generateDepreciationSchedule
+      summary: Generar snapshot de depreciación hasta una fecha
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [through]
+              properties:
+                through: { type: string, format: date }
+      responses:
+        '201': { description: Calendario generado con el snapshot de activos, política y mejoras }
+        '200': { description: Reintento idempotente para las mismas fuentes }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/employees:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Activos, laboral y costos]
+      operationId: listLaborEmployees
+      summary: Listar empleados con permiso laboral
+      responses:
+        '200': { description: Empleados de la empresa }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Activos, laboral y costos]
+      operationId: createLaborEmployee
+      summary: Registrar empleado
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [employee_code, display_name, job_title, hire_date]
+              properties:
+                employee_code: { type: string }
+                display_name: { type: string }
+                job_title: { type: string }
+                hire_date: { type: string, format: date }
+                status: { type: string, enum: [active, inactive] }
+      responses:
+        '201': { description: Empleado creado y auditado }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/employees/{employee_id}/salary-history:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: employee_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Activos, laboral y costos]
+      operationId: listSalaryHistory
+      summary: Consultar historial salarial inmutable
+      responses:
+        '200': { description: Historial con vigencia, moneda y referencia documental }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Activos, laboral y costos]
+      operationId: createSalaryHistory
+      summary: Añadir entrada al historial salarial
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [effective_from, base_salary, currency_code, source_reference]
+              properties:
+                effective_from: { type: string, format: date }
+                base_salary: { type: string, pattern: '^\d+(\.\d{1,8})?$' }
+                currency_code: { type: string, minLength: 3, maxLength: 3 }
+                source_reference: { type: string }
+      responses:
+        '201': { description: Entrada salarial registrada }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/employees/{employee_id}/labor-calculations:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: employee_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Activos, laboral y costos]
+      operationId: listLaborCalculations
+      summary: Consultar resultados laborales revisados
+      responses:
+        '200': { description: Resultados inmutables con bases, metodología y moneda }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Activos, laboral y costos]
+      operationId: recordReviewedLaborCalculation
+      summary: Registrar un resultado laboral calculado y revisado externamente
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [calculation_type, methodology_id, period_start, period_end, inputs, result_amount, currency_code]
+              properties:
+                calculation_type: { type: string }
+                methodology_id: { type: string, format: uuid }
+                period_start: { type: string, format: date }
+                period_end: { type: string, format: date }
+                inputs: { type: object, additionalProperties: true }
+                result_amount: { type: string, pattern: '^\d+(\.\d{1,8})?$' }
+                currency_code: { type: string, minLength: 3, maxLength: 3 }
+      responses:
+        '201': { description: Resultado guardado con metodología aprobada }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/cost-structures:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Activos, laboral y costos]
+      operationId: listCostStructures
+      summary: Listar estructuras versionadas de costos
+      responses:
+        '200': { description: Estructuras de costo de la empresa }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Activos, laboral y costos]
+      operationId: createCostStructure
+      summary: Crear estructura con componentes y base explícita
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, version, name, output_unit, methodology_id, currency_code, components]
+              properties:
+                code: { type: string }
+                version: { type: string }
+                name: { type: string }
+                output_unit: { type: string }
+                methodology_id: { type: string, format: uuid }
+                currency_code: { type: string, minLength: 3, maxLength: 3 }
+                components:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [code, description, component_type, quantity, unit_amount, allocation_basis]
+                    properties:
+                      code: { type: string }
+                      description: { type: string }
+                      component_type: { type: string, enum: [material, direct_labor, overhead] }
+                      quantity: { type: string }
+                      unit_amount: { type: string }
+                      allocation_basis: { type: string }
+      responses:
+        '201': { description: Estructura inmutable creada }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/cost-structures/{structure_id}/runs:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: structure_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Activos, laboral y costos]
+      operationId: listCostCalculationRuns
+      summary: Consultar corridas de costo inmutables
+      responses:
+        '200': { description: Corridas con desglose y versiones de origen }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Activos, laboral y costos]
+      operationId: calculateCostStructure
+      summary: Calcular costo exacto por cantidad de salida
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [output_quantity, effective_date]
+              properties:
+                output_quantity: { type: string }
+                effective_date: { type: string, format: date }
+      responses:
+        '201': { description: Corrida reproducible guardada; no redondea resultados inexactos }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/adjustment-methodologies:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Ajustes y reexpresión]
+      operationId: listAdjustmentMethodologies
+      summary: Listar metodologías de un proceso separado
+      parameters:
+        - name: adjustment_type
+          in: query
+          required: true
+          schema: { type: string, enum: [fiscal_adjustment, financial_reexpression] }
+      responses:
+        '200': { description: Metodologías versionadas de la empresa }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Ajustes y reexpresión]
+      operationId: createAdjustmentMethodology
+      summary: Crear metodología de ajuste en borrador
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [adjustment_type, code, version, method, source, effective_from, parameters]
+              properties:
+                adjustment_type: { type: string, enum: [fiscal_adjustment, financial_reexpression] }
+                code: { type: string, minLength: 1, maxLength: 80 }
+                version: { type: string, minLength: 1, maxLength: 50 }
+                method: { type: string, const: indexed_amount }
+                source: { type: string, minLength: 1, maxLength: 500 }
+                effective_from: { type: string, format: date }
+                effective_to: { type: [string, 'null'], format: date }
+                parameters:
+                  type: object
+                  required: [index_code, rounding]
+                  properties:
+                    index_code: { type: string, minLength: 1, maxLength: 80 }
+                    rounding: { type: string, const: exact_eight_decimal_places }
+      responses:
+        '201': { description: Metodología creada; no es utilizable hasta su aprobación }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/adjustment-methodologies/{methodology_id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: methodology_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Ajustes y reexpresión]
+      operationId: approveAdjustmentMethodology
+      summary: Aprobar e inmovilizar una metodología
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [adjustment_type, review_reference]
+              properties:
+                adjustment_type: { type: string, enum: [fiscal_adjustment, financial_reexpression] }
+                review_reference: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200': { description: Metodología aprobada con revisor, fecha y referencia auditada }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/companies/{company_id}/adjustment-indices:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Ajustes y reexpresión]
+      operationId: listAdjustmentIndices
+      summary: Listar observaciones de índices y sus fuentes
+      parameters:
+        - name: index_code
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        '200': { description: Observaciones de índices de la empresa, incluidos borradores }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Ajustes y reexpresión]
+      operationId: createAdjustmentIndex
+      summary: Registrar una observación de índice en borrador
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [index_code, index_date, index_value, source_reference, source_description]
+              properties:
+                index_code: { type: string, minLength: 1, maxLength: 80 }
+                index_date: { type: string, format: date }
+                index_value: { type: string, pattern: '^\d+(\.\d{1,8})?$' }
+                source_reference: { type: string, minLength: 1, maxLength: 200 }
+                source_description: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        '201': { description: Observación creada; requiere aprobación antes de usarse }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/adjustment-indices/{index_id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: index_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Ajustes y reexpresión]
+      operationId: approveAdjustmentIndex
+      summary: Validar y congelar una observación de índice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [review_reference]
+              properties:
+                review_reference: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200': { description: Índice aprobado con fuente y referencia auditadas }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/companies/{company_id}/fiscal-adjustment-runs:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Ajustes y reexpresión]
+      operationId: listFiscalAdjustmentRuns
+      summary: Listar solo corridas de ajuste fiscal
+      responses:
+        '200': { description: Corridas y papeles de trabajo del proceso fiscal }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Ajustes y reexpresión]
+      operationId: createFiscalAdjustmentRun
+      summary: Calcular un papel de trabajo fiscal separado del mayor
+      description: Requiere período cerrado, metodología e índices aprobados y líneas contabilizadas del mismo período/empresa; no crea asientos. Repeticiones con igual clave y contenido son idempotentes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [period_id, methodology_id, idempotency_key, workpapers]
+              properties:
+                period_id: { type: string, format: uuid }
+                methodology_id: { type: string, format: uuid }
+                idempotency_key: { type: string, minLength: 1, maxLength: 100 }
+                workpapers:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items:
+                    type: object
+                    required: [journal_entry_line_id, base_amount, base_index_date, target_index_date, source_reference]
+                    properties:
+                      journal_entry_line_id: { type: string, format: uuid }
+                      base_amount: { type: string, pattern: '^-?\d+(\.\d{1,8})?$' }
+                      base_index_date: { type: string, format: date }
+                      target_index_date: { type: string, format: date, description: Debe coincidir con la fecha final del período }
+                      source_reference: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200': { description: Corrida existente devuelta para la misma clave y contenido }
+        '201': { description: Snapshot y papeles de trabajo creados en estado pendiente de revisión }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/fiscal-adjustment-runs/{run_id}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: run_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Ajustes y reexpresión]
+      operationId: getFiscalAdjustmentRun
+      summary: Consultar una corrida fiscal y sus fuentes
+      responses:
+        '200': { description: Snapshot versionado y papeles trazables }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/companies/{company_id}/fiscal-adjustment-runs/{run_id}/review:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: run_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Ajustes y reexpresión]
+      operationId: reviewFiscalAdjustmentRun
+      summary: Documentar la revisión de una corrida fiscal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [review_reference]
+              properties:
+                review_reference: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200': { description: Corrida revisada; los cálculos permanecen inmutables }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/companies/{company_id}/financial-reexpression-runs:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Ajustes y reexpresión]
+      operationId: listFinancialReexpressionRuns
+      summary: Listar solo corridas de reexpresión financiera
+      responses:
+        '200': { description: Corridas y papeles de trabajo del proceso financiero }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Ajustes y reexpresión]
+      operationId: createFinancialReexpressionRun
+      summary: Calcular una reexpresión separada del mayor
+      description: Usa los mismos requisitos de período cerrado, aprobación, índices validados, fuentes y exactitud decimal que la corrida fiscal; resultados y rutas son independientes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [period_id, methodology_id, idempotency_key, workpapers]
+              properties:
+                period_id: { type: string, format: uuid }
+                methodology_id: { type: string, format: uuid }
+                idempotency_key: { type: string, minLength: 1, maxLength: 100 }
+                workpapers:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items:
+                    type: object
+                    required: [journal_entry_line_id, base_amount, base_index_date, target_index_date, source_reference]
+                    properties:
+                      journal_entry_line_id: { type: string, format: uuid }
+                      base_amount: { type: string, pattern: '^-?\d+(\.\d{1,8})?$' }
+                      base_index_date: { type: string, format: date }
+                      target_index_date: { type: string, format: date }
+                      source_reference: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200': { description: Corrida existente devuelta para la misma clave y contenido }
+        '201': { description: Snapshot financiero y papeles de trabajo creados para revisión }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/companies/{company_id}/financial-reexpression-runs/{run_id}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: run_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Ajustes y reexpresión]
+      operationId: getFinancialReexpressionRun
+      summary: Consultar una corrida de reexpresión y sus fuentes
+      responses:
+        '200': { description: Snapshot financiero versionado y trazable }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/companies/{company_id}/financial-reexpression-runs/{run_id}/review:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: run_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Ajustes y reexpresión]
+      operationId: reviewFinancialReexpressionRun
+      summary: Documentar la revisión de una corrida financiera
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [review_reference]
+              properties:
+                review_reference: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200': { description: Corrida revisada; los cálculos permanecen inmutables }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
 components:
   securitySchemes:
     bearerAuth:
@@ -1029,6 +1874,140 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
   schemas:
+    FinancialReport:
+      type: object
+      required: [id, report_type, parameters, report_version, currency_code, generated_by, generated_at, totals, lines]
+      properties:
+        id: { type: string, format: uuid }
+        report_type: { type: string, enum: [income_statement, balance_sheet] }
+        parameters: { type: object, additionalProperties: true }
+        report_version: { type: string }
+        currency_code: { type: [string, 'null'] }
+        generated_by: { type: string, format: uuid }
+        generated_at: { type: string, format: date-time }
+        totals: { type: object, additionalProperties: { type: string } }
+        lines:
+          type: array
+          items: { $ref: '#/components/schemas/FinancialStatementLine' }
+    FinancialStatementLine:
+      type: object
+      required: [account_id, code, name, account_class, debit_total, credit_total, net_amount, source_journal_entry_ids, source_document_ids, source_treasury_transaction_ids, source_entries]
+      properties:
+        account_id: { type: [string, 'null'], format: uuid }
+        code: { type: string }
+        name: { type: string }
+        account_class: { type: string }
+        debit_total: { type: string }
+        credit_total: { type: string }
+        net_amount: { type: string }
+        source_journal_entry_ids: { type: array, items: { type: string, format: uuid } }
+        source_document_ids: { type: array, items: { type: string, format: uuid } }
+        source_treasury_transaction_ids: { type: array, items: { type: string, format: uuid } }
+        source_entries:
+          type: array
+          items: { $ref: '#/components/schemas/FinancialReportSource' }
+    FinancialReportSource:
+      type: object
+      required: [journal_entry_id]
+      properties:
+        journal_entry_id: { type: string, format: uuid }
+        source_document_id: { type: [string, 'null'], format: uuid }
+        source_treasury_transaction_id: { type: [string, 'null'], format: uuid }
+    TreasuryAccountCreateRequest:
+      type: object
+      required: [name, account_type, currency_code, chart_account_id]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        account_type: { type: string, enum: [bank, cash] }
+        currency_code: { type: string, pattern: '^[A-Z]{3}$' }
+        chart_account_id: { type: string, format: uuid }
+        bank_name: { type: [string, 'null'], maxLength: 200 }
+    TreasuryAccount:
+      type: object
+      required: [id, name, account_type, currency_code, chart_account_id, bank_name, status, balance, ledger_balance]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        account_type: { type: string, enum: [bank, cash] }
+        currency_code: { type: string, pattern: '^[A-Z]{3}$' }
+        chart_account_id: { type: string, format: uuid }
+        bank_name: { type: [string, 'null'] }
+        status: { type: string, enum: [active, inactive] }
+        balance: { type: string, pattern: '^\d+(\.\d{1,8})?$' }
+        ledger_balance: { type: string, pattern: '^-?\d+(\.\d{1,8})?$' }
+    OpenTreasuryBalance:
+      type: object
+      required: [document_id, document_number, document_type, direction, third_party_id, third_party_name, issued_on, due_on, accounting_date, currency_code, exchange_rate, original_amount, balance, status, control_account_id]
+      properties:
+        document_id: { type: string, format: uuid }
+        document_number: { type: string }
+        document_type: { type: string, enum: [purchase_invoice, sales_invoice, purchase_credit_note, sales_credit_note, purchase_debit_note, sales_debit_note] }
+        direction: { type: string, enum: [receivable, payable] }
+        third_party_id: { type: string, format: uuid }
+        third_party_name: { type: string }
+        issued_on: { type: string, format: date }
+        due_on: { type: [string, 'null'], format: date }
+        accounting_date: { type: string, format: date }
+        currency_code: { type: string, pattern: '^[A-Z]{3}$' }
+        exchange_rate: { type: string, pattern: '^\d+(\.\d{1,8})?$' }
+        original_amount: { type: string, pattern: '^\d+(\.\d{1,8})?$' }
+        balance: { type: string, pattern: '^\d+(\.\d{1,8})?$' }
+        status: { type: string, enum: [open, partial, settled, void] }
+        control_account_id: { type: string, format: uuid }
+    TreasuryApplicationCreateRequest:
+      type: object
+      required: [document_id, amount]
+      properties:
+        document_id: { type: string, format: uuid }
+        amount: { type: string, pattern: '^\d+(\.\d{1,8})?$' }
+    TreasuryApplication:
+      type: object
+      required: [document_id, amount, functional_amount]
+      properties:
+        document_id: { type: string, format: uuid }
+        amount: { type: string, pattern: '^\d+(\.\d{1,8})?$' }
+        functional_amount: { type: string, pattern: '^\d+(\.\d{1,8})?$' }
+    TreasuryTransactionCreateRequest:
+      type: object
+      required: [idempotency_key, transaction_type, period_id, transaction_date, treasury_account_id, description, amount, exchange_rate, applications]
+      properties:
+        idempotency_key: { type: string, minLength: 1, maxLength: 100 }
+        transaction_type: { type: string, enum: [receipt, payment, transfer] }
+        period_id: { type: string, format: uuid }
+        transaction_date: { type: string, format: date }
+        treasury_account_id: { type: string, format: uuid }
+        destination_account_id: { type: [string, 'null'], format: uuid }
+        third_party_id: { type: [string, 'null'], format: uuid }
+        reference: { type: [string, 'null'], maxLength: 100 }
+        description: { type: string, minLength: 1, maxLength: 500 }
+        amount: { type: string, pattern: '^\d+(\.\d{1,8})?$' }
+        exchange_rate: { type: string, pattern: '^\d+(\.\d{1,8})?$' }
+        applications:
+          type: array
+          maxItems: 200
+          items: { $ref: '#/components/schemas/TreasuryApplicationCreateRequest' }
+    TreasuryTransaction:
+      type: object
+      required: [id, transaction_type, period_id, transaction_date, treasury_account_id, destination_account_id, third_party_id, currency_code, exchange_rate, amount, functional_amount, reference, description, status, journal_entry_id, applications]
+      properties:
+        id: { type: string, format: uuid }
+        transaction_type: { type: string, enum: [receipt, payment, transfer] }
+        period_id: { type: string, format: uuid }
+        transaction_date: { type: string, format: date }
+        treasury_account_id: { type: string, format: uuid }
+        destination_account_id: { type: [string, 'null'], format: uuid }
+        third_party_id: { type: [string, 'null'], format: uuid }
+        currency_code: { type: string, pattern: '^[A-Z]{3}$' }
+        exchange_rate: { type: string, pattern: '^\d+(\.\d{1,8})?$' }
+        amount: { type: string, pattern: '^\d+(\.\d{1,8})?$' }
+        functional_amount: { type: string, pattern: '^\d+(\.\d{1,8})?$' }
+        reference: { type: [string, 'null'] }
+        description: { type: string }
+        status: { type: string, const: posted }
+        journal_entry_id: { type: string, format: uuid }
+        applications:
+          type: array
+          items: { $ref: '#/components/schemas/TreasuryApplication' }
     Error:
       type: object
       required: [code, message, correlation_id]
@@ -1296,6 +2275,7 @@ components:
         total_debit: { type: string }
         total_credit: { type: string }
         source_document_id: { type: [string, 'null'], format: uuid }
+        source_treasury_transaction_id: { type: [string, 'null'], format: uuid }
         lines:
           type: array
           items: { $ref: '#/components/schemas/JournalEntryLine' }

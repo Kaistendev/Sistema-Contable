@@ -21,7 +21,7 @@ export async function request<T>(
 
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as ErrorPayload;
-    throw new Error(`${body.message ?? "La solicitud falló."} (${response.status})`);
+    throw new Error(`${body.message ?? "La solicitud falló."} (${response.status}: ${path})`);
   }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;

@@ -77,6 +77,7 @@ struct SourceJournalEntryResponse {
     #[serde(flatten)]
     entry: JournalEntryResponse,
     source_document_id: Option<Uuid>,
+    source_treasury_transaction_id: Option<Uuid>,
 }
 
 #[derive(Debug, Serialize)]
@@ -320,8 +321,11 @@ async fn get_journal_entry(
     )
     .await?;
     let mut transaction = state.pool().begin().await.map_err(database_error)?;
-    let source_document_id = sqlx::query_scalar::<_, Option<Uuid>>(
-        "SELECT source_document_id FROM journal_entries WHERE company_id = $1 AND id = $2",
+    let (source_document_id, source_treasury_transaction_id) = sqlx::query_as::<
+        _,
+        (Option<Uuid>, Option<Uuid>),
+    >(
+        "SELECT source_document_id, source_treasury_transaction_id FROM journal_entries WHERE company_id = $1 AND id = $2",
     )
     .bind(company_id)
     .bind(entry_id)
@@ -336,6 +340,7 @@ async fn get_journal_entry(
     Ok(Json(SourceJournalEntryResponse {
         entry,
         source_document_id,
+        source_treasury_transaction_id,
     }))
 }
 

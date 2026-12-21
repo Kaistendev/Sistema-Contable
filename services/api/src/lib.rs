@@ -1,11 +1,15 @@
 mod accounts;
+mod adjustments;
 mod audit;
 mod auth;
 mod commercial;
 pub mod error;
 mod journal;
+mod phase_six;
 mod platform;
+mod reports;
 mod setup;
+mod treasury;
 pub use auth::{hash_password, validate_password};
 
 use axum::{
@@ -49,8 +53,12 @@ struct HealthResponse {
 
 pub fn router(state: ApiState) -> Router {
     let protected = platform::routes()
+        .merge(adjustments::routes())
         .merge(accounts::routes())
         .merge(commercial::routes())
+        .merge(treasury::routes())
+        .merge(reports::routes())
+        .merge(phase_six::routes())
         .merge(journal::routes())
         .merge(audit::routes())
         .merge(setup::routes())

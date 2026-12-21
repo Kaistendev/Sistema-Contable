@@ -1,10 +1,15 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
 import { request } from "./api";
-import CommercialWorkspace from "./CommercialWorkspace";
-import JournalWorkspace from "./JournalWorkspace";
 import type { Company } from "./App";
 
-type Section = "overview" | "currencies" | "periods" | "accounts" | "journal" | "commercial" | "access" | "audit";
+const AdjustmentsWorkspace = lazy(() => import("./AdjustmentsWorkspace"));
+const CommercialWorkspace = lazy(() => import("./CommercialWorkspace"));
+const JournalWorkspace = lazy(() => import("./JournalWorkspace"));
+const PhaseSixWorkspace = lazy(() => import("./PhaseSixWorkspace"));
+const ReportsWorkspace = lazy(() => import("./ReportsWorkspace"));
+const TreasuryWorkspace = lazy(() => import("./TreasuryWorkspace"));
+
+type Section = "overview" | "currencies" | "periods" | "accounts" | "journal" | "commercial" | "treasury" | "reports" | "phase-six" | "adjustments" | "access" | "audit";
 type Currency = { currency_code: string; name: string; enabled: boolean; is_functional: boolean };
 type FiscalYear = { id: string; name: string; start_date: string; end_date: string; status: string };
 type Period = {
@@ -54,9 +59,15 @@ const sections: { id: Section; label: string }[] = [
   { id: "accounts", label: "Plan de cuentas" },
   { id: "journal", label: "Asientos y libros" },
   { id: "commercial", label: "Compras y ventas" },
+  { id: "treasury", label: "Tesorería y saldos" },
+  { id: "reports", label: "Reportes y cierres" },
+  { id: "phase-six", label: "Activos, laboral y costos" },
+  { id: "adjustments", label: "Ajustes y reexpresión" },
   { id: "access", label: "Usuarios y accesos" },
   { id: "audit", label: "Auditoría" },
 ];
+
+const workspaceLoadingFallback = <section className="panel" role="status">Cargando módulo…</section>;
 
 export default function CompanyWorkspace({ baseUrl, token, company, onBack, onError }: Props) {
   const [section, setSection] = useState<Section>("overview");
@@ -102,7 +113,7 @@ export default function CompanyWorkspace({ baseUrl, token, company, onBack, onEr
   }, [company]);
 
   useEffect(() => {
-    if (section === "overview" || section === "commercial") return;
+    if (section === "overview" || section === "commercial" || section === "treasury" || section === "reports" || section === "phase-six") return;
     void loadSection();
   }, [section, selectedYearId, company.id]);
 
@@ -114,7 +125,7 @@ export default function CompanyWorkspace({ baseUrl, token, company, onBack, onEr
         const result = await request<Currency[]>(baseUrl, `/api/v1/companies/${company.id}/currencies`, token);
         setCurrencies(result);
         setFunctionalCurrency(result.find((item) => item.is_functional)?.currency_code ?? "");
-      } else if (section === "periods") {
+      } else if (section === "periods" || section === "adjustments") {
         const result = await request<FiscalYear[]>(baseUrl, `/api/v1/companies/${company.id}/fiscal-years`, token);
         setYears(result);
         const yearId = selectedYearId && result.some((year) => year.id === selectedYearId)
@@ -468,20 +479,65 @@ export default function CompanyWorkspace({ baseUrl, token, company, onBack, onEr
           </section>
         )}
         {section === "journal" && (
-          <JournalWorkspace
-            baseUrl={baseUrl}
-            token={token}
-            company={company}
-            onError={onError}
-          />
+          <Suspense fallback={workspaceLoadingFallback}>
+            <JournalWorkspace
+              baseUrl={baseUrl}
+              token={token}
+              company={company}
+              onError={onError}
+            />
+          </Suspense>
         )}
         {section === "commercial" && (
-          <CommercialWorkspace
-            baseUrl={baseUrl}
-            token={token}
-            company={company}
-            onError={onError}
-          />
+          <Suspense fallback={workspaceLoadingFallback}>
+            <CommercialWorkspace
+              baseUrl={baseUrl}
+              token={token}
+              company={company}
+              onError={onError}
+            />
+          </Suspense>
+        )}
+        {section === "treasury" && (
+          <Suspense fallback={workspaceLoadingFallback}>
+            <TreasuryWorkspace
+              baseUrl={baseUrl}
+              token={token}
+              company={company}
+              onError={onError}
+            />
+          </Suspense>
+        )}
+        {section === "reports" && (
+          <Suspense fallback={workspaceLoadingFallback}>
+            <ReportsWorkspace
+              baseUrl={baseUrl}
+              token={token}
+              company={company}
+              onError={onError}
+            />
+          </Suspense>
+        )}
+        {section === "phase-six" && (
+          <Suspense fallback={workspaceLoadingFallback}>
+            <PhaseSixWorkspace
+              baseUrl={baseUrl}
+              token={token}
+              company={company}
+              onError={onError}
+            />
+          </Suspense>
+        )}
+        {section === "adjustments" && (
+          <Suspense fallback={workspaceLoadingFallback}>
+            <AdjustmentsWorkspace
+              baseUrl={baseUrl}
+              token={token}
+              company={company}
+              periods={periods}
+              onError={onError}
+            />
+          </Suspense>
         )}
         {section === "access" && (
           <section className="panel">

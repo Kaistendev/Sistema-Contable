@@ -1,6 +1,7 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
 import { request } from "./api";
-import CompanyWorkspace from "./CompanyWorkspace";
+
+const CompanyWorkspace = lazy(() => import("./CompanyWorkspace"));
 
 type Session = {
   access_token: string;
@@ -223,13 +224,15 @@ export default function App() {
         </header>
         {error && <p className="alert content-alert" role="alert">{error}</p>}
         {selectedCompany ? (
-          <CompanyWorkspace
-            baseUrl={baseUrl}
-            token={token}
-            company={selectedCompany}
-            onBack={() => setSelectedCompany(null)}
-            onError={setError}
-          />
+          <Suspense fallback={<section className="panel" role="status">Cargando empresa…</section>}>
+            <CompanyWorkspace
+              baseUrl={baseUrl}
+              token={token}
+              company={selectedCompany}
+              onBack={() => setSelectedCompany(null)}
+              onError={setError}
+            />
+          </Suspense>
         ) : (
           <>
             <section className="summary-row">

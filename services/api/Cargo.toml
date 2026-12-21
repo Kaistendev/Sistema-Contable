@@ -16,6 +16,7 @@ axum.workspace = true
 axum-server.workspace = true
 clap.workspace = true
 chrono.workspace = true
+dotenvy = "0.15.7"
 rand_core.workspace = true
 rpassword.workspace = true
 rust_decimal.workspace = true

@@ -2,7 +2,7 @@
 
 Plan de entregas incrementales para el sistema contable multiempresa de un despacho venezolano. La aplicación es de escritorio y los puestos se conectan por la red local a un servicio API central y una base de datos del despacho; no es SaaS.
 
-El trabajo se detiene al terminar cada fase para presentar un resumen y esperar indicaciones antes de iniciar la siguiente. Las fases 0–3 están completas; la **Fase 4** queda pendiente de indicación. Las reglas fiscales, laborales o contables solo se activarán con fuente, versión, vigencia y aprobación profesional.
+El trabajo se detiene al terminar cada fase para presentar un resumen y esperar indicaciones antes de iniciar la siguiente. Las fases 0–7 están implementadas; queda pendiente ejecutar las pruebas de integración de las fases 4–7 contra una base PostgreSQL desechable y probar respaldos/restauración. Las reglas fiscales, laborales o contables solo se activarán con fuente, versión, vigencia y aprobación profesional.
 
 ## Fase 0 — Descubrimiento y validación
 
@@ -90,6 +90,12 @@ una vez terminada detente
 
 **Criterio de salida:** aplicaciones, saldos pendientes y auxiliares concilian con las cuentas de control.
 
+**Estado:** implementación completada. Incluye cuentas de banco/caja enlazadas al plan contable, saldos abiertos por cobrar/pagar, cobros y pagos parciales o totales aplicables a varios documentos, transferencias, asientos contabilizados, auditoría, permisos e idempotencia transaccional. La aplicación muestra saldos y movimientos; el diario conserva el vínculo al movimiento fuente.
+
+**Verificación:** pasan las pruebas unitarias del API (incluidos precisión decimal y límites de escala), compilan las pruebas de integración de cobros parciales, idempotencia, sobreaplicación, aislamiento multiempresa y transferencias; también pasan `cargo fmt --all` y el build TypeScript/Vite. Las pruebas PostgreSQL no se ejecutaron porque `TEST_DATABASE_URL` no está configurada.
+
+**Límites:** la tasa de cobro/pago debe coincidir con la del documento y no se reconocen diferencias cambiarias; no se han añadido saldos iniciales de bancos/caja, importación de extractos ni conciliación bancaria. Los saldos de tesorería reflejan los movimientos registrados por el módulo.
+
 ## Fase 5 — Reportes, cierres y trazabilidad
 
 **Objetivo:** generar reportes reconciliables y controlar cierres de períodos.
@@ -102,6 +108,12 @@ una vez terminada detente
 - Registrar parámetros, usuario, fecha y versión del reporte cuando corresponda.
 
 **Criterio de salida:** un período completo puede revisarse, conciliarse y cerrarse de forma controlada.
+
+**Estado:** implementación completada. Incluye estado de resultados por período y estado de situación acumulado a la fecha, saldos por clase contable, resultado acumulado, diferencia de balance visible y líneas trazables a asientos, documentos comerciales y movimientos de tesorería. Las ejecuciones guardan filtros, usuario, fecha, moneda y versión en snapshots inmutables; pueden recuperarse por identificador y exportarse a CSV con metadatos. La UI presenta los estados y mantiene el flujo de cierre/reapertura con motivo; el cierre bloquea la contabilización ordinaria y la reapertura requiere permiso y deja auditoría.
+
+**Verificación:** pasan las pruebas unitarias del API, incluido clasificación de reportes y protección del CSV; compilan las pruebas de integración PostgreSQL para snapshots, balance, referencias fuente, exportación, auditoría y reaperturas justificadas. También pasan formato Rust y build TypeScript/Vite. Las pruebas PostgreSQL no se ejecutaron porque `TEST_DATABASE_URL` no está configurada.
+
+**Límites:** la clasificación financiera depende de las clases `asset`, `liability`, `equity`, `revenue`/`income` y `expense`/`cost` configuradas en el plan de cuentas; deben validarse con un profesional antes de usar datos reales. El estado de situación usa movimientos acumulados hasta la fecha final; los formatos exportables se limitan a CSV y no se certifica cumplimiento de un marco contable o formato legal específico.
 
 primero los test y luego la implementacion.
 
@@ -119,6 +131,12 @@ una vez terminada detente
 - Versionar metodologías y reglas; requerir revisión profesional y preservar trazabilidad.
 
 **Criterio de salida:** cálculos reproducibles y trazables, accesos laborales restringidos y reglas validadas por especialistas.
+
+**Estado:** implementación completada. Incluye metodologías versionadas con fuente, vigencia, aprobación y protección inmutable; activos y mejoras enlazados a movimientos fuente; calendarios de depreciación mensual que distribuyen exactamente las fracciones a ocho decimales y conservan snapshots idempotentes. Incluye empleados y salarios con permisos laborales separados, captura inmutable de resultados laborales revisados externamente y estructuras/corridas de costo con componentes, cantidades, tarifas, bases de asignación y versiones auditables. La UI de empresa permite operar los tres módulos; los importes usan monedas habilitadas por empresa.
+
+**Verificación:** pasan las pruebas unitarias del API, incluidas distribución exacta de depreciación, depreciación de mejoras y rechazo de costo unitario que requeriría redondeo. Compila la prueba de integración PostgreSQL que cubre permisos, aislamiento, aprobación de metodología, mejora, calendario idempotente, historial salarial, resultado laboral y corrida de costos; también pasan formato Rust y build TypeScript/Vite. No se ejecutó contra PostgreSQL porque `TEST_DATABASE_URL` no está configurada.
+
+**Límites:** solo se registra el tipo de movimiento `improvement`; disposiciones, deterioro y revaluaciones quedan pendientes. Los calendarios no generan asientos contables automáticamente. El módulo laboral conserva resultados calculados y revisados fuera del sistema, sin automatizar prestaciones, vacaciones, liquidaciones ni normativa. La aprobación guarda una referencia de revisión, pero no verifica la acreditación del aprobador. El costo unitario se rechaza si no cabe exactamente en ocho decimales; no se redondea.
 
 primero los test y luego la implementacion.
 
@@ -140,6 +158,12 @@ una vez terminada detente
 primero los test y luego la implementacion.
 
 una vez terminada detente
+
+**Estado:** implementación completada con alcance parametrizado. Incluye metodologías distintas y versionadas para ajuste fiscal y reexpresión, observaciones de índices con fuente/referencia y aprobación profesional documentada, y corridas por período cerrado con papeles de trabajo enlazados a líneas contabilizadas de la misma empresa. Los importes de origen se validan contra el mayor; las corridas son idempotentes, preservan índices/metodología/importes usados y requieren revisión antes de marcarse revisadas. Los modelos y consultas se separan por tipo, y ningún resultado modifica asientos, el mayor ni los reportes financieros históricos. La consolidación multiempresa no se implementa: queda sujeta a aprobación específica.
+
+**Verificación:** pasan las pruebas unitarias de cálculo exacto y rechazo de precisión no representable, `cargo fmt --all --check`, compilación de la integración PostgreSQL y build TypeScript/Vite. No se ejecutó la integración ni se verificaron respaldos/restauración porque `TEST_DATABASE_URL` no está configurada y no hay un entorno de respaldo desechable disponible.
+
+**Límites:** solo está implementado el método genérico `indexed_amount` con aritmética exacta a ocho decimales; no hay fórmulas fiscales venezolanas, índices oficiales precargados ni validación externa de referencias. Las bases deben coincidir exactamente con una línea del mayor contabilizado, los períodos deben estar cerrados y se rechaza cualquier resultado que requiera redondeo. La acreditación profesional depende del proceso y permisos del despacho; el sistema guarda la referencia, pero no verifica la licencia del revisor. La consolidación y sus eliminaciones intercompañía no están aprobadas ni implementadas.
 
 ## Criterios transversales de entrega
 

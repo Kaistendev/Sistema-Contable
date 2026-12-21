@@ -163,6 +163,9 @@ async fn fixture() -> Fixture {
         "company.tax_rules.view",
         "company.tax_rules.manage",
         "company.tax_rules.approve",
+        "company.treasury.view",
+        "company.treasury.manage",
+        "company.reports.view",
     ];
     for permission in permissions {
         sqlx::query(
@@ -359,6 +362,117 @@ fn sales_invoice_body(fixture: &Fixture, third_party_id: Uuid, rule_id: Uuid) ->
             "tax_rule_id": rule_id
         }]
     })
+}
+
+async fn create_posted_local_sales_invoice(fixture: &Fixture, third_party_id: Uuid) -> Uuid {
+    let tax_path = format!("/api/v1/companies/{}/tax-rules", fixture.company_id);
+    let created_rule = request(
+        &fixture.app,
+        Method::POST,
+        &tax_path,
+        Some(&fixture.token),
+        Some(tax_rule_revision_body(
+            fixture,
+            &format!("TREASURY_TAX_{}", Uuid::new_v4()),
+            "0",
+            "synthetic-treasury-v1",
+            "sale",
+            Some("Synthetic treasury integration test"),
+        )),
+    )
+    .await;
+    assert_eq!(created_rule.status(), StatusCode::CREATED);
+    let rule_id = Uuid::parse_str(body_json(created_rule).await["id"].as_str().unwrap()).unwrap();
+    let approved_rule = request(
+        &fixture.app,
+        Method::POST,
+        &format!("{tax_path}/{rule_id}/approve"),
+        Some(&fixture.token),
+        Some(json!({"approval_note": "Synthetic treasury test rule approved"})),
+    )
+    .await;
+    assert_eq!(approved_rule.status(), StatusCode::OK);
+
+    let documents_path = format!(
+        "/api/v1/companies/{}/commercial-documents",
+        fixture.company_id
+    );
+    let mut body = sales_invoice_body(fixture, third_party_id, rule_id);
+    body["currency_code"] = json!("VES");
+    body["exchange_rate"] = json!("1");
+    let created = request(
+        &fixture.app,
+        Method::POST,
+        &documents_path,
+        Some(&fixture.token),
+        Some(body),
+    )
+    .await;
+    let status = created.status();
+    let created = body_json(created).await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "unexpected response: {created}"
+    );
+    let document_id = created["id"].as_str().unwrap().to_owned();
+
+    for action in ["submit", "approve"] {
+        let response = request(
+            &fixture.app,
+            Method::POST,
+            &format!("{documents_path}/{document_id}/{action}"),
+            Some(&fixture.token),
+            Some(json!({})),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    let posted = request(
+        &fixture.app,
+        Method::POST,
+        &format!("{documents_path}/{document_id}/post"),
+        Some(&fixture.token),
+        Some(json!({"idempotency_key": format!("treasury-invoice-{}", Uuid::new_v4())})),
+    )
+    .await;
+    assert_eq!(posted.status(), StatusCode::OK);
+    Uuid::parse_str(&document_id).unwrap()
+}
+
+async fn create_treasury_account(fixture: &Fixture, name: &str, account_code: &str) -> Uuid {
+    let chart_account_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO chart_accounts (id, company_id, code, name, account_class, normal_balance) \
+         VALUES ($1, $2, $3, $4, 'asset', 'debit')",
+    )
+    .bind(chart_account_id)
+    .bind(fixture.company_id)
+    .bind(account_code)
+    .bind(name)
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
+
+    let path = format!("/api/v1/companies/{}/treasury-accounts", fixture.company_id);
+    let response = request(
+        &fixture.app,
+        Method::POST,
+        &path,
+        Some(&fixture.token),
+        Some(json!({
+            "name": name,
+            "account_type": "bank",
+            "currency_code": "VES",
+            "chart_account_id": chart_account_id,
+            "bank_name": "Synthetic Bank"
+        })),
+    )
+    .await;
+    let status = response.status();
+    let body = body_json(response).await;
+    assert_eq!(status, StatusCode::CREATED, "unexpected response: {body}");
+    Uuid::parse_str(body["id"].as_str().unwrap()).unwrap()
 }
 
 async fn create_third_party(fixture: &Fixture, roles: Value) -> Uuid {
@@ -903,6 +1017,239 @@ async fn posting_a_sales_invoice_creates_receivable_and_sales_book_entries() {
             "210.00000000".to_owned()
         ))
     );
+}
+
+#[tokio::test]
+async fn partial_receipts_update_receivables_and_journals_once() {
+    let fixture = fixture().await;
+    let third_party_id = create_third_party(&fixture, json!(["customer"])).await;
+    let document_id = create_posted_local_sales_invoice(&fixture, third_party_id).await;
+    let treasury_account_id = create_treasury_account(&fixture, "Synthetic bank", "1191").await;
+    let path = format!(
+        "/api/v1/companies/{}/treasury-transactions",
+        fixture.company_id
+    );
+    let idempotency_key = format!("receipt-{}", Uuid::new_v4());
+    let body = json!({
+        "idempotency_key": idempotency_key,
+        "transaction_type": "receipt",
+        "period_id": fixture.period_id,
+        "transaction_date": "2026-01-20",
+        "treasury_account_id": treasury_account_id,
+        "destination_account_id": null,
+        "third_party_id": third_party_id,
+        "reference": "SYN-RECEIPT-001",
+        "description": "Partial synthetic customer receipt",
+        "amount": "75",
+        "exchange_rate": "1",
+        "applications": [{"document_id": document_id, "amount": "75"}]
+    });
+
+    let created = request(
+        &fixture.app,
+        Method::POST,
+        &path,
+        Some(&fixture.token),
+        Some(body.clone()),
+    )
+    .await;
+    let status = created.status();
+    let created = body_json(created).await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "unexpected response: {created}"
+    );
+    assert_eq!(created["transaction_type"], "receipt");
+    assert_eq!(created["status"], "posted");
+    assert_eq!(created["amount"], "75");
+    let transaction_id = created["id"].as_str().unwrap().to_owned();
+    let journal_entry_id = created["journal_entry_id"].as_str().unwrap().to_owned();
+
+    let retry = request(
+        &fixture.app,
+        Method::POST,
+        &path,
+        Some(&fixture.token),
+        Some(body),
+    )
+    .await;
+    assert_eq!(retry.status(), StatusCode::OK);
+    assert_eq!(body_json(retry).await["id"], transaction_id);
+
+    let balance: (String, String) = sqlx::query_as(
+        "SELECT status, balance::text FROM commercial_document_balances WHERE company_id = $1 AND document_id = $2",
+    )
+    .bind(fixture.company_id)
+    .bind(document_id)
+    .fetch_one(&fixture.pool)
+    .await
+    .unwrap();
+    assert_eq!(balance, ("partial".to_owned(), "135.00000000".to_owned()));
+
+    let journal_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM journal_entries WHERE company_id = $1 AND source_treasury_transaction_id = $2",
+    )
+    .bind(fixture.company_id)
+    .bind(Uuid::parse_str(&transaction_id).unwrap())
+    .fetch_one(&fixture.pool)
+    .await
+    .unwrap();
+    assert_eq!(journal_count, 1);
+
+    let journal = request(
+        &fixture.app,
+        Method::GET,
+        &format!(
+            "/api/v1/companies/{}/journal-entries/{journal_entry_id}",
+            fixture.company_id
+        ),
+        Some(&fixture.token),
+        None,
+    )
+    .await;
+    assert_eq!(journal.status(), StatusCode::OK);
+    let journal = body_json(journal).await;
+    assert_eq!(journal["total_debit"], "75");
+    assert_eq!(journal["total_credit"], "75");
+    assert_eq!(journal["source_treasury_transaction_id"], transaction_id);
+
+    let report = request(
+        &fixture.app,
+        Method::GET,
+        &format!(
+            "/api/v1/companies/{}/financial-statements?statement=balance_sheet&from=2026-01-01&to=2026-01-31",
+            fixture.company_id
+        ),
+        Some(&fixture.token),
+        None,
+    )
+    .await;
+    assert_eq!(report.status(), StatusCode::OK);
+    let report = body_json(report).await;
+    let sources = report["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|line| line["source_entries"].as_array().unwrap())
+        .collect::<Vec<_>>();
+    assert!(
+        sources
+            .iter()
+            .any(|source| { source["source_treasury_transaction_id"] == transaction_id })
+    );
+    assert!(
+        sources
+            .iter()
+            .any(|source| source["source_document_id"] == document_id.to_string())
+    );
+
+    let mut overpayment = json!({
+        "idempotency_key": format!("overpayment-{}", Uuid::new_v4()),
+        "transaction_type": "receipt",
+        "period_id": fixture.period_id,
+        "transaction_date": "2026-01-20",
+        "treasury_account_id": treasury_account_id,
+        "destination_account_id": null,
+        "third_party_id": third_party_id,
+        "reference": "SYN-RECEIPT-002",
+        "description": "Must not over-apply",
+        "amount": "136",
+        "exchange_rate": "1",
+        "applications": [{"document_id": document_id, "amount": "136"}]
+    });
+    let rejected = request(
+        &fixture.app,
+        Method::POST,
+        &path,
+        Some(&fixture.token),
+        Some(overpayment.take()),
+    )
+    .await;
+    assert_eq!(rejected.status(), StatusCode::CONFLICT);
+
+    let other_company_accounts = request(
+        &fixture.app,
+        Method::GET,
+        &format!(
+            "/api/v1/companies/{}/treasury-accounts",
+            fixture.other_company_id
+        ),
+        Some(&fixture.token),
+        None,
+    )
+    .await;
+    assert_eq!(other_company_accounts.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn transfers_between_treasury_accounts_create_balanced_linked_entries() {
+    let fixture = fixture().await;
+    let source_account = create_treasury_account(&fixture, "Synthetic source bank", "1192").await;
+    let destination_account =
+        create_treasury_account(&fixture, "Synthetic destination bank", "1193").await;
+    let path = format!(
+        "/api/v1/companies/{}/treasury-transactions",
+        fixture.company_id
+    );
+    let response = request(
+        &fixture.app,
+        Method::POST,
+        &path,
+        Some(&fixture.token),
+        Some(json!({
+            "idempotency_key": format!("transfer-{}", Uuid::new_v4()),
+            "transaction_type": "transfer",
+            "period_id": fixture.period_id,
+            "transaction_date": "2026-01-21",
+            "treasury_account_id": source_account,
+            "destination_account_id": destination_account,
+            "third_party_id": null,
+            "reference": "SYN-TRANSFER-001",
+            "description": "Synthetic bank transfer",
+            "amount": "30",
+            "exchange_rate": "1",
+            "applications": []
+        })),
+    )
+    .await;
+    let status = response.status();
+    let response = body_json(response).await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "unexpected response: {response}"
+    );
+    assert_eq!(response["status"], "posted");
+    assert_eq!(response["functional_amount"], "30");
+    assert_eq!(response["applications"].as_array().unwrap().len(), 0);
+
+    let accounts = request(
+        &fixture.app,
+        Method::GET,
+        &format!("/api/v1/companies/{}/treasury-accounts", fixture.company_id),
+        Some(&fixture.token),
+        None,
+    )
+    .await;
+    assert_eq!(accounts.status(), StatusCode::OK);
+    let accounts = body_json(accounts).await;
+    let source = accounts
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|account| account["id"] == source_account.to_string())
+        .unwrap();
+    let destination = accounts
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|account| account["id"] == destination_account.to_string())
+        .unwrap();
+    assert_eq!(source["balance"], "-30");
+    assert_eq!(source["ledger_balance"], "-30");
+    assert_eq!(destination["balance"], "30");
+    assert_eq!(destination["ledger_balance"], "30");
 }
 
 #[tokio::test]

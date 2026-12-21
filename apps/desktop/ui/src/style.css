@@ -107,6 +107,9 @@ td { padding: 11px 10px; border-bottom: 1px solid #edf0f5; color: #38495f; verti
 .journal-entry-detail table { width: 100%; min-width: 0; }
 .journal-entry-detail th, .journal-entry-detail td { padding: 7px 10px; font-size: 11px; }
 .report-filters { margin: 18px 0; }
+.report-actions { display: flex; align-items: end; gap: 8px; }
+.report-metadata dd { overflow-wrap: anywhere; }
+.report-totals { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
 .commercial-workspace { min-width: 0; }
 .commercial-tabs { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 16px; }
 .commercial-tabs button { color: #4a5b71; background: #edf2f8; font-size: 12px; }
@@ -116,6 +119,28 @@ td { padding: 11px 10px; border-bottom: 1px solid #edf0f5; color: #38495f; verti
 .commercial-workspace td { min-width: 75px; }
 .commercial-workspace td small.table-subline { display: block; margin-top: 4px; color: #8492a5; font-size: 10px; }
 .commercial-workspace input[type="date"] { min-width: 140px; }
+.phase-six-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.phase-six-tabs button.active { background: #1769d2; }
+.phase-six-methodologies { display: grid; gap: 10px; margin-top: 18px; }
+.phase-six-methodology { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 14px; align-items: center; padding: 14px; border: 1px solid #e6ebf2; border-radius: 10px; }
+.phase-six-methodology p { margin: 5px 0 0; }
+.phase-six-approval { display: flex; grid-column: 1 / -1; gap: 8px; }
+.phase-six-approval input { flex: 1; }
+.phase-six-components { grid-column: 1 / -1; }
+.phase-six-component { margin: 12px 0; padding: 14px; border-radius: 10px; background: #f7f9fc; }
+.phase-six-workspace tr { cursor: default; }
+.phase-six-workspace .notice { margin-top: 12px; padding: 12px; border-radius: 8px; color: #236d42; background: #effaf2; }
+.phase-six-movement-list { margin-top: 16px; padding-top: 12px; border-top: 1px solid #edf0f5; }
+.phase-six-movement-list h4 { margin: 0 0 8px; }
+.adjustments-workspace { min-width: 0; }
+.adjustment-list { display: grid; gap: 12px; margin-top: 18px; }
+.adjustment-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 16px; align-items: center; padding: 14px; border: 1px solid #e6ebf2; border-radius: 10px; }
+.adjustment-item p { margin: 5px 0 0; }
+.adjustment-select { min-width: 220px; }
+.adjustment-run { grid-template-columns: minmax(0, 1fr); align-items: start; }
+.adjustment-run .panel-heading { margin: 0; }
+.adjustment-review-reference { max-width: 460px; margin-top: 16px; }
+.adjustment-run .table-wrap { margin-bottom: 0; }
 
 @media (max-width: 900px) {
   .app-shell { grid-template-columns: 190px 1fr; }
